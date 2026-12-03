@@ -18,6 +18,12 @@ A record is a prescribed burn when any of these holds (ignoring case): its \code
 or its \code{CAUSE} or \code{CAUSE2} is \code{"H-PB"}. A column the records lack is not consulted, and a blank or
 missing value, \code{"No"}, \code{"0"} or \code{"false"} does not mark a prescribed burn.
 }
+\details{
+A record whose own cause is natural (NBAC \code{FIRECAUS} \code{"Natural"}; NFDB \code{CAUSE} \code{"N"} or \code{"L"}) is
+not a prescribed burn, whatever those columns say: a prescribed burn is lit by people. NBAC flags
+some lightning fires as prescribed; in the 20260513 release, the 2017 fire that NFDB calls the
+Kenow Fire is one.
+}
 \seealso{
 \code{\link[=filter_fire_records]{filter_fire_records()}}
 }

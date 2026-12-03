@@ -1,5 +1,7 @@
 # fireregimetools (development version)
 
+- `is_prescribed_burn()`, and so `filter_fire_records()`, no longer counts a record of natural cause (NBAC `FIRECAUS` `Natural`; NFDB `CAUSE` `N` or `L`) as a prescribed burn, whatever its prescribed-burn columns say. NBAC flags some lightning fires as prescribed: in the 20260513 release, the 2017 fire that NFDB calls the Kenow Fire, whose 34,500 ha were left out of observed burned area.
+
 # fireregimetools 0.1.2
 
 - `load_nbac_polys()` now describes `ADJ_HA`, the source of `SIZE_HA`, correctly: it is NBAC's modelled area for conventional agency perimeters (sketch maps, GPS traverses, buffered points), from the area-burned adjustment models of Skakun et al. (2021, doi:10.1088/1748-9326/abfb2c), and equals the polygon area elsewhere (in the 20260513 release). It is not, as the documentation said, the area burned net of unburned islands and water; NBAC removes those from the polygons themselves, as holes. The documentation also says that NBAC's own columns, such as `NFIREID`, are kept.

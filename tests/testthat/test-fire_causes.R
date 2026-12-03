@@ -52,13 +52,29 @@ test_that("prescribed burns are found by PRESCRIBED, FIRE_TYPE, CAUSE and CAUSE2
   d <- data.frame(
     PRESCRIBED = c("true", "", NA, "No", "0", "PB", "1", "yes", "false", ""),
     FIRE_TYPE = c("", "", "", "", "", "", "", "", "", "PB"),
-    CAUSE = c("N", "N", "H-PB", "H", "N", "H", "H", "H", "H", "H"),
+    CAUSE = c("U", "H", "H-PB", "H", "N", "H", "H", "H", "H", "H"),
     CAUSE2 = c("", "H-PB", "", "", "", "", "", "", "", "")
   )
   expect_identical(
     is_prescribed_burn(d),
     c(TRUE, TRUE, TRUE, FALSE, FALSE, TRUE, TRUE, TRUE, FALSE, TRUE)
   )
+})
+
+test_that("a record of natural cause is not a prescribed burn, whatever its flags say", {
+  ## NBAC flags some lightning fires as prescribed, e.g. the 2017 fire NFDB calls the Kenow Fire
+  nbac <- data.frame(
+    FIRECAUS = c("Natural", " natural ", "Human", "Undetermined", ""),
+    PRESCRIBED = c("true", "true", "true", "true", "true")
+  )
+  expect_identical(is_prescribed_burn(nbac), c(FALSE, FALSE, TRUE, TRUE, TRUE))
+  nfdb <- data.frame(
+    CAUSE = c("N", "L", "N", "H", "U", "H-PB"),
+    PRESCRIBED = c("PB", "", "", "PB", "1", ""),
+    FIRE_TYPE = c("", "PB", "", "", "", ""),
+    CAUSE2 = c("", "", "H-PB", "", "", "")
+  )
+  expect_identical(is_prescribed_burn(nfdb), c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE))
 })
 
 test_that("columns the records lack are not consulted", {
@@ -78,15 +94,26 @@ test_that("causes keeps those groups and still drops prescribed burns", {
   v <- fire_points(
     5,
     YEAR = 2000:2004,
-    FIRECAUS = c("Natural", "Human", "Undetermined", "Natural", "Human"),
+    FIRECAUS = c("Natural", "Human", "Undetermined", "Undetermined", "Human"),
     PRESCRIBED = c("", "", "", "true", "")
   )
   expect_identical(filter_fire_records(v, c("natural", "unknown"), "nbac")$YEAR, c(2000L, 2002L))
   expect_identical(filter_fire_records(v, "human", "nbac")$YEAR, c(2001L, 2004L))
   expect_identical(
-    filter_fire_records(v, "natural", "nbac", drop_prescribed = FALSE)$YEAR,
-    c(2000L, 2003L)
+    filter_fire_records(v, c("natural", "unknown"), "nbac", drop_prescribed = FALSE)$YEAR,
+    c(2000L, 2002L, 2003L)
   )
+})
+
+test_that("a natural-cause record flagged prescribed is kept, with or without causes", {
+  v <- fire_points(
+    3,
+    YEAR = 2015:2017,
+    FIRECAUS = c("Human", "Human", "Natural"),
+    PRESCRIBED = c("", "true", "true")
+  )
+  expect_identical(filter_fire_records(v)$YEAR, c(2015L, 2017L))
+  expect_identical(filter_fire_records(v, "natural", "nbac")$YEAR, 2017L)
 })
 
 test_that("NFDB records are selected by CAUSE", {

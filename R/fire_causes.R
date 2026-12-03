@@ -87,6 +87,11 @@ fire_cause_group <- function(records, source = c("nbac", "nfdb"), cause_col = NU
 #' or its `CAUSE` or `CAUSE2` is `"H-PB"`. A column the records lack is not consulted, and a blank or
 #' missing value, `"No"`, `"0"` or `"false"` does not mark a prescribed burn.
 #'
+#' A record whose own cause is natural (NBAC `FIRECAUS` `"Natural"`; NFDB `CAUSE` `"N"` or `"L"`) is
+#' not a prescribed burn, whatever those columns say: a prescribed burn is lit by people. NBAC flags
+#' some lightning fires as prescribed; in the 20260513 release, the 2017 fire that NFDB calls the
+#' Kenow Fire is one.
+#'
 #' @inheritParams fire_cause_group
 #'
 #' @return A logical vector, one per record: `TRUE` for a prescribed burn.
@@ -98,10 +103,15 @@ is_prescribed_burn <- function(records) {
   has <- function(col, values) {
     if (col %in% names(d)) .fire_value(d[[col]]) %in% values else rep(FALSE, nrow(d))
   }
-  has("PRESCRIBED", c("true", "t", "yes", "y", "1", "pb")) |
+  natural <- function(col, source) {
+    values <- .fire_cause_values[[source]]
+    has(col, names(values)[values == "natural"])
+  }
+  flagged <- has("PRESCRIBED", c("true", "t", "yes", "y", "1", "pb")) |
     has("FIRE_TYPE", c("pb", "prescribed burn")) |
     has("CAUSE", "h-pb") |
     has("CAUSE2", "h-pb")
+  flagged & !(natural("FIRECAUS", "nbac") | natural("CAUSE", "nfdb"))
 }
 
 #' Keep the fire records of some causes, without prescribed burns
