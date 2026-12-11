@@ -9,7 +9,8 @@ fire_size_histogram(
   size_col = "size",
   size_unit = "ha",
   binwidth = 0.5,
-  title = NULL
+  title = NULL,
+  count_col = NULL
 )
 }
 \arguments{
@@ -25,6 +26,10 @@ numeric vector of fire sizes. \code{NULL}, empty, or all-non-positive input retu
 \item{binwidth}{Width of the \code{log(size)} bins (default \code{0.5}).}
 
 \item{title}{Optional plot title.}
+
+\item{count_col}{Optional name of a column of \code{sizes} (a \code{data.frame}) holding
+the number of fires of each row's size: whole numbers, 0 or more. \code{NULL} (the
+default) counts each row as one fire.}
 }
 \value{
 A \code{ggplot} object, or \code{NULL} for empty input.
@@ -34,4 +39,9 @@ Draws the fire-size distribution the way the \code{burnSummaries} module does: a
 histogram of \verb{log(fire size)} (the number of fires per size bin, left axis)
 overlaid with the median \verb{log(fire size)} within each bin (right/secondary
 axis). Non-positive and non-finite sizes are dropped.
+}
+\details{
+With \code{count_col}, each row of \code{sizes} stands for that many fires of its size:
+a size-frequency table gives the same bars and medians as the fires it
+counts, so many fires can be plotted without holding one value per fire.
 }
