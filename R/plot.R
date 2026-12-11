@@ -36,6 +36,9 @@ fire_size_histogram <- function(
   n <- if (is.null(count_col)) {
     rep(1, length(s))
   } else {
+    if (!is.character(count_col) || length(count_col) != 1L || is.na(count_col)) {
+      stop("fire_size_histogram(): `count_col` must be NULL or one column name", call. = FALSE)
+    }
     if (!is.data.frame(sizes)) {
       stop("fire_size_histogram(): `count_col` needs `sizes` to be a data frame", call. = FALSE)
     }

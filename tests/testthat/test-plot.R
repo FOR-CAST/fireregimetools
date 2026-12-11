@@ -80,6 +80,12 @@ test_that("fire counts must be whole numbers in a column of a data frame", {
   d <- data.frame(size = c(1, 2), n = c(1, 2))
   expect_error(fire_size_histogram(c(1, 2), count_col = "n"), "data frame")
   expect_error(fire_size_histogram(d, count_col = "m"), "no column `m`")
+  for (bad in list(c("n", "size"), 2, NA_character_, character(0))) {
+    expect_error(
+      fire_size_histogram(d, count_col = bad),
+      "`count_col` must be NULL or one column name"
+    )
+  }
   d$n <- c(1, 0.5)
   expect_error(fire_size_histogram(d, count_col = "n"), "whole numbers")
   d$n <- c(1, -1)
