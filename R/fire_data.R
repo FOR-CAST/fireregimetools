@@ -516,10 +516,16 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 ## preferred and subdirectories are searched only if nothing matches there: `dest` is often a shared
 ## inputs directory, and a recursive match can otherwise reach an older copy of the same record
 ## nested somewhere under it -- while an archive that extracts into a folder of its own still works.
-.fire_archive_files <- function(dest, pattern) {
+.fire_archive_files <- function(dest, pattern, exclude = NULL) {
   found <- list.files(dest, pattern = pattern, full.names = TRUE)
+  ## subfolders only when nothing at the top matches, counting the files `exclude` drops: a stray
+  ## pre-1972 shapefile at the top of `dest` must not send the lookup to an older nested copy
   if (!length(found)) {
     found <- list.files(dest, pattern = pattern, full.names = TRUE, recursive = TRUE)
+  }
+  ## a file whose name matches `exclude` belongs to another archive (see .FIRE_RECORDS)
+  if (!is.null(exclude)) {
+    found <- found[!grepl(exclude, basename(found))]
   }
   sort(found)
 }
@@ -565,8 +571,8 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 ## with the right name exists" is exactly the check that accepted a 30%-complete NBAC shapefile, so
 ## it is not sufficient on its own -- except for files a user placed in `dest` by hand, where there is
 ## no archive to check against and honouring them is the point; those are accepted with a note.
-.fire_archive_cached <- function(dest, url, pattern) {
-  found <- .fire_archive_files(dest, pattern)
+.fire_archive_cached <- function(dest, url, pattern, exclude = NULL) {
+  found <- .fire_archive_files(dest, pattern, exclude)
   if (!length(found)) {
     return(character(0))
   }
@@ -703,9 +709,9 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 ## directory) and the others wait rather than each pulling a multi-hundred-MB copy. A worker that
 ## dies leaves its lock behind, so the wait is bounded by `lock_timeout` seconds; on timeout we fetch
 ## too, which is safe because extraction is staged privately and published file-by-file.
-.download_fire_archive <- function(url, dest, pattern, lock_timeout = 3600) {
+.download_fire_archive <- function(url, dest, pattern, lock_timeout = 3600, exclude = NULL) {
   dir.create(dest, showWarnings = FALSE, recursive = TRUE)
-  found <- .fire_archive_cached(dest, url, pattern)
+  found <- .fire_archive_cached(dest, url, pattern, exclude)
   if (length(found)) {
     return(found)
   }
@@ -720,7 +726,7 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
       Sys.sleep(5)
       waited <- waited + 5
     }
-    found <- .fire_archive_cached(dest, url, pattern)
+    found <- .fire_archive_cached(dest, url, pattern, exclude)
     if (length(found)) {
       return(found)
     }
@@ -743,16 +749,22 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
       call. = FALSE
     )
   }
+  extracted <- basename(list.files(staging, recursive = TRUE))
   .fire_archive_publish(staging, dest)
   try(
     writeLines(format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), .fire_archive_stamp(dest, url)),
     silent = TRUE
   )
 
-  found <- .fire_archive_files(dest, pattern)
+  found <- .fire_archive_files(dest, pattern, exclude)
   if (!length(found)) {
+    ## blame `exclude` only for files this archive held, not for another archive cached under `dest`
+    other <- !is.null(exclude) && any(grepl(pattern, extracted) & grepl(exclude, extracted))
     stop(
       sprintf("no file matching '%s' after extracting %s", pattern, basename(url)),
+      if (other) {
+        sprintf(": its only matches belong to another archive (their names match '%s')", exclude)
+      },
       call. = FALSE
     )
   }
@@ -762,14 +774,16 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 ## The CWFIS archives this package knows how to fetch, in ONE place so that a URL or an extract
 ## pattern cannot drift between the download-only and the download-and-load entry points.
 ##
-## `dest_suffix` is non-empty only where an archive must NOT share a directory with another, and the
-## pre-1972 NFDB partition is the only such case. It is not cosmetic. The main NFDB polygon pattern
-## `NFDB_poly_.*\\.shp$` matches the pre-1972 shapefile too, and `.fire_archive_cached()` decides by
-## pattern before it checks the per-URL stamp -- so a directory holding only the pre-1972 extraction
-## would satisfy the MAIN archive's cache check, and the main record would silently never be fetched.
-## A SUBDIRECTORY of `dest` does not fix that: `.fire_archive_files()` prefers the top level but
-## falls back to a recursive search when nothing matches there, which reaches straight into it. A
-## SIBLING directory does, and it leaves an existing top-level cache of the main archive valid.
+## The main NFDB polygon pattern `NFDB_poly_.*\\.shp$` matches the pre-1972 shapefile too, and
+## `.fire_archive_cached()` decides by pattern before it checks the per-URL stamp;
+## `.fire_archive_files()` also falls back to a recursive search when nothing matches at the top of
+## `dest`. Without `exclude`, a pre-1972 extraction anywhere under `dest` would satisfy the MAIN
+## archive's cache check, and the main record would silently never be fetched. `exclude` drops those
+## files from the main archive's lookup at every depth, so the pre-1972 archive may be cached in a
+## folder inside `dest` (`pre1972_dest`). Not in `dest` itself: both archives hold metadata files
+## of the same names, which one extraction would overwrite with the other's.
+## `dest_suffix` is the pre-1972 archive's default folder, a sibling of `dest`, where it was cached
+## before `pre1972_dest` existed; keeping that default leaves existing caches valid.
 .FIRE_RECORDS <- list(
   nfdb_point = list(
     url = "https://cwfis.cfs.nrcan.gc.ca/downloads/nfdb/fire_pnt/current_version/NFDB_point_shp.zip",
@@ -779,6 +793,7 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
   nfdb_poly = list(
     url = "https://cwfis.cfs.nrcan.gc.ca/downloads/nfdb/fire_poly/current_version/NFDB_poly.zip",
     pattern = "NFDB_poly_.*\\.shp$",
+    exclude = "pre1972",
     dest_suffix = ""
   ),
   nfdb_poly_pre1972 = list(
@@ -817,12 +832,16 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 #'   et al. 2021, \doi{10.1088/1748-9326/abfb2c}; see [load_nbac_polys()]), so it should be opted
 #'   into deliberately for a study whose window needs those years, not inherited silently. NBAC is
 #'   unaffected -- the composite itself begins in 1972 -- and the NFDB *point* record is not split.
-#'   The second archive is cached in a SIBLING of `dest` (`paste0(dest, "_pre1972")`) rather than
-#'   inside it, because the main archive's extract pattern also matches a pre-1972 shapefile and
-#'   would otherwise accept it as its own cached extraction.
+#'   The second archive is cached in `pre1972_dest`.
 #'
 #' @param pre1972_url Override the pre-1972 archive URL, as `url` does for the main one. `NULL`
 #'   (default) uses the CWFIS archive. Only consulted when `include_pre1972 = TRUE`.
+#' @param pre1972_dest Directory to download + extract the pre-1972 archive into. `NULL` (default)
+#'   uses a sibling of `dest`, `paste0(dest, "_pre1972")`. It may be a folder inside `dest`, e.g.
+#'   `file.path(dest, "NFDB_poly_pre1972")`, so that both archives stay under one input folder: a
+#'   pre-1972 shapefile is never taken for the 1972-onward record, at any depth under `dest`. It
+#'   may not be `dest` itself, where the two archives' metadata files, which share names, would
+#'   overwrite each other. Only consulted when `include_pre1972 = TRUE`.
 #'
 #' @returns Character vector of extracted shapefile paths, sorted.
 #'
@@ -834,7 +853,8 @@ download_fire_records <- function(
   dest = NULL,
   url = NULL,
   include_pre1972 = FALSE,
-  pre1972_url = NULL
+  pre1972_url = NULL,
+  pre1972_dest = NULL
 ) {
   record <- match.arg(record, c("nfdb_point", "nfdb_poly", "nbac_poly"))
   if (isTRUE(include_pre1972) && !identical(record, "nfdb_poly")) {
@@ -846,26 +866,31 @@ download_fire_records <- function(
   }
   spec <- .FIRE_RECORDS[[record]]
   dest <- dest %||% file.path(tempdir(), record)
-  shp <- .download_fire_archive(url %||% spec$url, dest, pattern = spec$pattern)
-
-  ## Never let a pre-1972 shapefile stand in for the 1972-onward record. The main pattern matches
-  ## one, and `.fire_archive_files()` falls back to a RECURSIVE search when nothing matches at the
-  ## top of `dest`, so a stray pre-1972 extraction anywhere beneath it would otherwise be returned
-  ## as the main record -- silently handing back aerial-sketch perimeters for the wrong years. The
-  ## sibling cache directory keeps THIS function from creating that state; this keeps the function
-  ## honest if anything else does. Failing loudly is the point: there is no safe fallback.
-  if (identical(record, "nfdb_poly")) {
-    shp <- grep("pre1972", shp, invert = TRUE, value = TRUE)
-    if (!length(shp)) {
+  if (isTRUE(include_pre1972) && !is.null(pre1972_dest)) {
+    ## `dest` must exist for the two paths to normalise alike; the download creates it anyway. A
+    ## trailing separator is dropped first, as Windows keeps it through normalizePath().
+    dir.create(dest, showWarnings = FALSE, recursive = TRUE)
+    dir_key <- function(x) normalizePath(sub("[/\\\\]+$", "", x), winslash = "/", mustWork = FALSE)
+    same <- identical(dir_key(pre1972_dest), dir_key(dest))
+    if (same) {
       stop(
-        "no 1972-onward NFDB polygon shapefile in ",
-        dest,
-        ": the only matches were pre-1972 partitions, which are a separate archive. ",
-        "Use `include_pre1972 = TRUE` to request those deliberately.",
+        "`pre1972_dest` must not be `dest` itself: the two archives hold metadata files of the ",
+        "same names, which would overwrite each other. Use a folder inside it, e.g. ",
+        "`file.path(dest, \"NFDB_poly_pre1972\")`.",
         call. = FALSE
       )
     }
   }
+  shp <- .download_fire_archive(
+    url %||% spec$url,
+    dest,
+    pattern = spec$pattern,
+    exclude = spec$exclude
+  )
+
+  ## A pre-1972 shapefile never stands in for the 1972-onward record, which would silently hand back
+  ## aerial-sketch perimeters for the wrong years: the record's `exclude` keeps them out of every
+  ## lookup, and `.download_fire_archive()` stops when an archive at `url` holds nothing else.
 
   if (isTRUE(include_pre1972)) {
     pre <- .FIRE_RECORDS$nfdb_poly_pre1972
@@ -873,7 +898,7 @@ download_fire_records <- function(
       shp,
       .download_fire_archive(
         pre1972_url %||% pre$url,
-        paste0(dest, pre$dest_suffix),
+        pre1972_dest %||% paste0(dest, pre$dest_suffix),
         pattern = pre$pattern
       )
     )
@@ -958,14 +983,16 @@ fetch_nfdb_polys <- function(
   dest = file.path(tempdir(), "NFDB_poly"),
   url = NULL,
   include_pre1972 = FALSE,
-  pre1972_url = NULL
+  pre1972_url = NULL,
+  pre1972_dest = NULL
 ) {
   shp <- download_fire_records(
     "nfdb_poly",
     dest = dest,
     url = url,
     include_pre1972 = include_pre1972,
-    pre1972_url = pre1972_url
+    pre1972_url = pre1972_url,
+    pre1972_dest = pre1972_dest
   )
   load_nfdb_polys(shp, study_area = study_area, fire_years = fire_years, min_size_ha = min_size_ha)
 }
