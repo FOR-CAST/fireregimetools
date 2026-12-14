@@ -1,5 +1,6 @@
 # fireregimetools (development version)
 
+- Requires R (>= 4.3) again, lowered from 4.4: `%||%` now comes from rlang, which was already imported, so fireSenseUtils and others that support R 4.3 can depend on this package. A check on R 4.3 is added to CI.
 - `fire_size_histogram()` gains `count_col`: each row of `sizes` then stands for that many fires of its size, so a size-frequency table draws the same bars and per-bin medians as one row per fire. A caller summarising tens of millions of simulated fires (sizes are whole cell counts, so few distinct values) no longer has to hold one value per fire. Without `count_col` the plot is unchanged.
 - `is_prescribed_burn()`, and so `filter_fire_records()`, no longer counts a record of natural cause (NBAC `FIRECAUS` `Natural`; NFDB `CAUSE` `N` or `L`) as a prescribed burn, whatever its prescribed-burn columns say. NBAC flags some lightning fires as prescribed: in the 20260513 release, the 2017 fire that NFDB calls the Kenow Fire, whose 34,500 ha were left out of observed burned area.
 
