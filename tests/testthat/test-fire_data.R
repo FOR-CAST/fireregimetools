@@ -819,25 +819,153 @@ test_that("include_pre1972 = TRUE returns the earlier partition alongside the 19
   expect_length(grep("pre1972", out), 1L)
 })
 
-test_that("a stray pre-1972 shapefile under dest cannot stand in for the 1972-onward record", {
-  ## The hazard is independent of where this function chooses to cache. The main pattern
-  ## `NFDB_poly_.*\\.shp$` matches a pre-1972 shapefile, and `.fire_archive_files()` falls back to a
-  ## RECURSIVE search when nothing matches at the top of `dest` -- so a pre-1972 extraction anywhere
-  ## beneath `dest` would be returned as the 1972-onward record, silently substituting aerial-sketch
-  ## perimeters for the wrong years. Build exactly that state and require a loud failure.
+## a stand-in for the network: any attempt to download stops with this message
+no_download <- function(url, zip) stop("download attempted: ", basename(url), call. = FALSE)
+
+test_that("a stray pre-1972 shapefile under dest is never taken for the 1972-onward record", {
+  ## The main pattern `NFDB_poly_.*\\.shp$` matches a pre-1972 shapefile, and `.fire_archive_files()`
+  ## falls back to a RECURSIVE search when nothing matches at the top of `dest` -- so without the
+  ## record's `exclude`, a pre-1972 extraction anywhere beneath `dest` would be returned as the
+  ## 1972-onward record, silently substituting aerial-sketch perimeters for the wrong years. With it,
+  ## the lookup finds nothing, and the main archive is fetched.
+  local_mocked_bindings(.fire_archive_download = no_download)
   dest <- withr::local_tempdir()
   sub <- file.path(dest, "pre1972")
   dir.create(sub)
   write_pre1972_partition(sub)
 
+  spec <- .FIRE_RECORDS$nfdb_poly
+  expect_length(.fire_archive_files(dest, spec$pattern), 1L) ## the hazard, without `exclude`
+  expect_length(.fire_archive_files(dest, spec$pattern, spec$exclude), 0L)
   expect_error(
-    suppressWarnings(download_fire_records(
+    download_fire_records("nfdb_poly", dest = dest, url = "https://example.invalid/NFDB_poly.zip"),
+    "download attempted: NFDB_poly.zip"
+  )
+})
+
+test_that("the pre-1972 archive may be cached inside dest", {
+  dest <- withr::local_tempdir()
+  write_poly_partitions(dest)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+
+  ## the 1972-onward record alone does not take the pre-1972 shapefile beneath it
+  main <- download_fire_records(
+    "nfdb_poly",
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip"
+  )
+  expect_length(main, 2L)
+  expect_false(any(grepl("pre1972", main)))
+
+  both <- download_fire_records(
+    "nfdb_poly",
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_length(both, 3L)
+  expect_identical(
+    normalizePath(dirname(grep("pre1972", both, value = TRUE)), winslash = "/"),
+    normalizePath(pre, winslash = "/")
+  )
+  expect_false(dir.exists(paste0(dest, "_pre1972")))
+
+  polys <- fetch_nfdb_polys(
+    make_sa_vect(),
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_setequal(polys$YEAR, c(1965L, 1985L, 2022L))
+})
+
+test_that("pre1972_dest may not be dest itself", {
+  ## the two archives hold metadata files of the same names, which would overwrite each other
+  local_mocked_bindings(.fire_archive_download = no_download)
+  dest <- withr::local_tempdir()
+  for (d in list(dest, file.path(dest, "."), paste0(dest, "/"))) {
+    expect_error(
+      download_fire_records(
+        "nfdb_poly",
+        dest = dest,
+        url = "https://example.invalid/NFDB_poly.zip",
+        include_pre1972 = TRUE,
+        pre1972_dest = d
+      ),
+      "`pre1972_dest` must not be `dest` itself"
+    )
+  }
+  ## not consulted without include_pre1972, so not checked either
+  expect_error(
+    download_fire_records(
       "nfdb_poly",
       dest = dest,
-      url = "https://example.invalid/NFDB_poly.zip"
-    )),
-    "no 1972-onward NFDB polygon shapefile"
+      url = "https://example.invalid/NFDB_poly.zip",
+      pre1972_dest = dest
+    ),
+    "download attempted: NFDB_poly.zip"
   )
+})
+
+test_that("a stray pre-1972 shapefile at the top of dest does not send the lookup to a nested copy", {
+  ## It matches the main pattern, so the lookup must not fall back to the recursive search, which
+  ## would return an older copy of the main record kept beneath `dest`: the main archive is fetched.
+  local_mocked_bindings(.fire_archive_download = no_download)
+  dest <- withr::local_tempdir()
+  write_pre1972_partition(dest)
+  old <- file.path(dest, "old")
+  dir.create(old)
+  a <- sq(0, 0)
+  a$YEAR <- 1980L
+  a$SIZE_HA <- 2
+  terra::writeVector(a, file.path(old, "NFDB_poly_1972to2019_20200101.shp"), overwrite = TRUE)
+
+  spec <- .FIRE_RECORDS$nfdb_poly
+  expect_length(.fire_archive_files(dest, spec$pattern, spec$exclude), 0L)
+  expect_error(
+    download_fire_records("nfdb_poly", dest = dest, url = "https://example.invalid/NFDB_poly.zip"),
+    "download attempted: NFDB_poly.zip"
+  )
+})
+
+test_that("an archive at url holding only pre-1972 shapefiles stops with a clear message", {
+  skip_if(!nzchar(Sys.which("zip")), "no `zip` binary")
+  src <- withr::local_tempdir()
+  write_pre1972_partition(src)
+  dest <- withr::local_tempdir()
+  url <- "https://example.invalid/NFDB_poly.zip"
+  zip_dir(src, file.path(dest, basename(url)))
+
+  expect_error(
+    download_fire_records("nfdb_poly", dest = dest, url = url),
+    "only matches belong to another archive \\(their names match 'pre1972'\\)"
+  )
+})
+
+test_that("an archive at url with no match does not blame a pre-1972 cache elsewhere in dest", {
+  ## the pre-1972 archive cached in a folder inside `dest`, and an archive at `url` holding no
+  ## 1972-onward shapefile (a wrong url, or a renamed release): the stop names the archive alone
+  skip_if(!nzchar(Sys.which("zip")), "no `zip` binary")
+  src <- withr::local_tempdir()
+  writeLines("not a shapefile", file.path(src, "readme.txt"))
+  dest <- withr::local_tempdir()
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+  url <- "https://example.invalid/NFDB_poly.zip"
+  zip_dir(src, file.path(dest, basename(url)))
+
+  err <- expect_error(
+    download_fire_records("nfdb_poly", dest = dest, url = url),
+    "no file matching .* after extracting NFDB_poly.zip"
+  )
+  expect_no_match(conditionMessage(err), "another archive")
 })
 
 test_that("include_pre1972 is rejected for records that have no pre-1972 split", {
@@ -875,11 +1003,107 @@ test_that("fetch_nfdb_polys() binds the pre-1972 partition when asked", {
   expect_setequal(with$YEAR, c(1965L, 1985L, 2022L))
 })
 
+test_that("the pre-1972 partition beside a release not split by year stops, not counting fires twice", {
+  dest <- withr::local_tempdir()
+  old <- sq(0, 0)
+  old$YEAR <- 1950L
+  old$SIZE_HA <- 7
+  recent <- sq(120, 0)
+  recent$YEAR <- 1990L
+  recent$SIZE_HA <- 9
+  terra::writeVector(rbind(old, recent), file.path(dest, "NFDB_poly_20210707.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+  fetch <- function(...) {
+    fetch_nfdb_polys(
+      make_sa_vect(),
+      dest = dest,
+      url = "https://example.invalid/NFDB_poly.zip",
+      pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+      pre1972_dest = pre,
+      ...
+    )
+  }
+
+  expect_error(
+    fetch(include_pre1972 = TRUE),
+    "NFDB_poly_20210707.shp: an NFDB release not split by year, which holds 1 dated fire\\(s\\) before 1972 here \\(1950 to 1950\\).*NFDB_poly_pre1972_20250630.shp"
+  )
+  ## without the pre-1972 partition the release is read whole, as before
+  expect_setequal(fetch()$YEAR, c(1950L, 1990L))
+  ## and with `fire_years` after 1971 nothing is counted twice, so both load
+  expect_setequal(fetch(include_pre1972 = TRUE, fire_years = 1980:2000)$YEAR, 1990L)
+})
+
+test_that("a dated record before 1972 in a split partition does not stop the pre-1972 partition", {
+  ## the check goes by file name: a split release's partitions name their years, so one stray record
+  ## does not stop the load (it is counted once, from its own partition)
+  dest <- withr::local_tempdir()
+  write_poly_partitions(dest)
+  a <- sq(0, 0)
+  a$YEAR <- 1985L
+  a$SIZE_HA <- 5
+  s <- sq(200, 200)
+  s$YEAR <- 1971L
+  s$SIZE_HA <- 4
+  terra::writeVector(rbind(a, s), file.path(dest, "NFDB_poly_1972to2020_20240101.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+
+  out <- fetch_nfdb_polys(
+    make_sa_vect(),
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_setequal(out$YEAR, c(1965L, 1971L, 1985L, 2022L))
+})
+
+test_that("undated records in the split release do not stop the pre-1972 partition", {
+  dest <- withr::local_tempdir()
+  write_poly_partitions(dest)
+  a <- sq(0, 0)
+  a$YEAR <- 1985L
+  a$SIZE_HA <- 5
+  u <- sq(200, 200)
+  u$YEAR <- -9999L
+  u$SIZE_HA <- 3
+  terra::writeVector(rbind(a, u), file.path(dest, "NFDB_poly_1972to2020_20240101.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+
+  out <- fetch_nfdb_polys(
+    make_sa_vect(),
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_setequal(out$YEAR, c(-9999L, 1965L, 1985L, 2022L))
+  ## the same records as one load of all three files, the way they were read before
+  whole <- .load_fire_vect(
+    sort(c(list.files(dest, "\\.shp$", full.names = TRUE), list.files(pre, "\\.shp$", full.names = TRUE))),
+    make_sa_vect(),
+    year_cols = c("YEAR", "FIRE_YEAR"),
+    size_cols = c("SIZE_HA", "POLY_HA", "HECTARES"),
+    size_required = FALSE
+  )
+  expect_identical(sort(out$YEAR), sort(whole$YEAR))
+  expect_identical(sort(out$SIZE_HA), sort(whole$SIZE_HA))
+  expect_setequal(names(out), names(whole))
+})
+
 test_that("a single-file NFDB release is read whole, pre-1972 records included", {
-  ## A downstream consumer (LandWeb) reads the 2021 release `NFDB_poly_20210707`: ONE shapefile
+  ## A downstream consumer reads the 2021 release `NFDB_poly_20210707`: ONE shapefile
   ## spanning 1917-2020, with ~18k polygons before 1972. `include_pre1972` governs whether the
   ## SEPARATE pre-1972 archive is fetched; it must never filter years out of whatever the main
-  ## archive already contains, and the pre-1972 exclusion guard works on file paths, not records.
+  ## archive already contains, and the record's `exclude` matches file names, not records.
   dest <- withr::local_tempdir()
   old <- sq(0, 0)
   old$YEAR <- 1950L
@@ -900,7 +1124,7 @@ test_that("a single-file NFDB release is read whole, pre-1972 records included",
   )
   expect_setequal(out$YEAR, c(1950L, 1990L))
 
-  ## and the guard still does not mistake that file for a pre-1972 partition
+  ## and `exclude` does not mistake that file for a pre-1972 partition
   paths <- download_fire_records(
     "nfdb_poly",
     dest = dest,

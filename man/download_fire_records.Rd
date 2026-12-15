@@ -9,7 +9,8 @@ download_fire_records(
   dest = NULL,
   url = NULL,
   include_pre1972 = FALSE,
-  pre1972_url = NULL
+  pre1972_url = NULL,
+  pre1972_dest = NULL
 )
 }
 \arguments{
@@ -28,12 +29,21 @@ largely by conventional methods such as sketch mapping, which overestimate area 
 et al. 2021, \doi{10.1088/1748-9326/abfb2c}; see \code{\link[=load_nbac_polys]{load_nbac_polys()}}), so it should be opted
 into deliberately for a study whose window needs those years, not inherited silently. NBAC is
 unaffected -- the composite itself begins in 1972 -- and the NFDB \emph{point} record is not split.
-The second archive is cached in a SIBLING of \code{dest} (\code{paste0(dest, "_pre1972")}) rather than
-inside it, because the main archive's extract pattern also matches a pre-1972 shapefile and
-would otherwise accept it as its own cached extraction.}
+The second archive is cached in \code{pre1972_dest}. A \code{dest} holding a release that is not
+split by year, such as \code{NFDB_poly_20210707}, already has those years.
+\code{\link[=download_fire_records]{download_fire_records()}} returns both files all the same; \code{\link[=load_nfdb_polys]{load_nfdb_polys()}}, and so
+\code{\link[=fetch_nfdb_polys]{fetch_nfdb_polys()}}, then stops rather than count those fires twice, but another reader of
+the paths does not.}
 
 \item{pre1972_url}{Override the pre-1972 archive URL, as \code{url} does for the main one. \code{NULL}
 (default) uses the CWFIS archive. Only consulted when \code{include_pre1972 = TRUE}.}
+
+\item{pre1972_dest}{Directory to download + extract the pre-1972 archive into. \code{NULL} (default)
+uses a sibling of \code{dest}, \code{paste0(dest, "_pre1972")}. It may be a folder inside \code{dest}, e.g.
+\code{file.path(dest, "NFDB_poly_pre1972")}, so that both archives stay under one input folder: a
+pre-1972 shapefile is never taken for the 1972-onward record, at any depth under \code{dest}. It
+may not be \code{dest} itself, where the two archives' metadata files, which share names, would
+overwrite each other. Only consulted when \code{include_pre1972 = TRUE}.}
 }
 \value{
 Character vector of extracted shapefile paths, sorted.
