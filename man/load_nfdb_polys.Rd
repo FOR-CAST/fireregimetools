@@ -47,6 +47,13 @@ inside it" -- the two differ for every edge fire.
 
 Prefer NBAC (\code{\link[=load_nbac_polys]{load_nbac_polys()}}); use NFDB polygons only to backfill years NBAC
 does not cover.
+
+The partitions of a split release name their years (\code{NFDB_poly_1972to2020_...}),
+and load with the pre-1972 partition (a file whose name contains \code{pre1972}). A
+file whose name has no such span is a release not split by year, such as
+\code{NFDB_poly_20210707}, which already holds the fires before 1972: loaded beside the
+pre-1972 partition, each of them would be counted twice, so that stops with an
+error when the file holds a dated fire before 1972 (\code{YEAR} 0 or -9999 is no year).
 }
 \section{Spatial pre-filtering}{
 
