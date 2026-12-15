@@ -404,6 +404,13 @@ load_nbac_polys <- function(nbac_shp, study_area, fire_years = NULL, min_size_ha
 #' Prefer NBAC ([load_nbac_polys()]); use NFDB polygons only to backfill years NBAC
 #' does not cover.
 #'
+#' The partitions of a split release name their years (`NFDB_poly_1972to2020_...`),
+#' and load with the pre-1972 partition (a file whose name contains `pre1972`). A
+#' file whose name has no such span is a release not split by year, such as
+#' `NFDB_poly_20210707`, which already holds the fires before 1972: loaded beside the
+#' pre-1972 partition, each of them would be counted twice, so that stops with an
+#' error when the file holds a dated fire before 1972 (`YEAR` 0 or -9999 is no year).
+#'
 #' @param nfdb_shp Character vector of NFDB polygon shapefile path(s).
 #' @param study_area Study area defining the output CRS + crop extent: a file path
 #'   (vector or raster), `sf`, `SpatVector`, or `SpatRaster` (e.g. a simulation
@@ -425,15 +432,47 @@ load_nbac_polys <- function(nbac_shp, study_area, fire_years = NULL, min_size_ha
 #' @inheritSection load_nbac_polys Spatial pre-filtering
 #' @export
 load_nfdb_polys <- function(nfdb_shp, study_area, fire_years = NULL, min_size_ha = 1) {
-  .load_fire_vect(
-    nfdb_shp,
-    study_area,
-    fire_years,
-    year_cols = c("YEAR", "FIRE_YEAR"),
-    size_cols = c("SIZE_HA", "POLY_HA", "HECTARES"),
-    size_required = FALSE,
-    min_size_ha = min_size_ha
-  )
+  read_files <- function(shp) {
+    .load_fire_vect(
+      shp,
+      study_area,
+      fire_years,
+      year_cols = c("YEAR", "FIRE_YEAR"),
+      size_cols = c("SIZE_HA", "POLY_HA", "HECTARES"),
+      size_required = FALSE,
+      min_size_ha = min_size_ha
+    )
+  }
+  ## The pre-1972 partition's files are named for it (`exclude` in .FIRE_RECORDS), and a split
+  ## release's other partitions name their years; a file that does neither is a release not split
+  ## by year. The 20250630 1972-onward partitions hold no dated fire before 1972 (none of 48,571
+  ## records; 104 have YEAR -9999), but the check goes by name, so one stray record does not stop
+  ## a load of a split release.
+  nm <- basename(nfdb_shp)
+  pre <- grepl(.FIRE_RECORDS$nfdb_poly$exclude, nm)
+  unsplit <- !pre & !grepl("[0-9]{4}to[0-9]{4}", nm)
+  if (any(pre) && any(unsplit)) {
+    early <- read_files(nfdb_shp[unsplit])$YEAR
+    early <- early[which(early > 0L & early < 1972L)]
+    if (length(early)) {
+      stop(
+        sprintf(
+          paste0(
+            "%s: an NFDB release not split by year, which holds %d dated fire(s) before 1972 here ",
+            "(%d to %d), so the pre-1972 partition (%s) would count them twice. Load the release ",
+            "without it (`include_pre1972 = FALSE`), or replace it with the current split release."
+          ),
+          paste(nm[unsplit], collapse = ", "),
+          length(early),
+          min(early),
+          max(early),
+          paste(nm[pre], collapse = ", ")
+        ),
+        call. = FALSE
+      )
+    }
+  }
+  read_files(nfdb_shp)
 }
 
 #' Load NFDB fire points, harmonised + clipped to a study area
@@ -832,7 +871,11 @@ load_nfdb_points <- function(nfdb_shp, study_area, fire_years = NULL, min_size_h
 #'   et al. 2021, \doi{10.1088/1748-9326/abfb2c}; see [load_nbac_polys()]), so it should be opted
 #'   into deliberately for a study whose window needs those years, not inherited silently. NBAC is
 #'   unaffected -- the composite itself begins in 1972 -- and the NFDB *point* record is not split.
-#'   The second archive is cached in `pre1972_dest`.
+#'   The second archive is cached in `pre1972_dest`. A `dest` holding a release that is not
+#'   split by year, such as `NFDB_poly_20210707`, already has those years.
+#'   [download_fire_records()] returns both files all the same; [load_nfdb_polys()], and so
+#'   [fetch_nfdb_polys()], then stops rather than count those fires twice, but another reader of
+#'   the paths does not.
 #'
 #' @param pre1972_url Override the pre-1972 archive URL, as `url` does for the main one. `NULL`
 #'   (default) uses the CWFIS archive. Only consulted when `include_pre1972 = TRUE`.

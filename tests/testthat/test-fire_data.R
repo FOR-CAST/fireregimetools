@@ -1003,6 +1003,102 @@ test_that("fetch_nfdb_polys() binds the pre-1972 partition when asked", {
   expect_setequal(with$YEAR, c(1965L, 1985L, 2022L))
 })
 
+test_that("the pre-1972 partition beside a release not split by year stops, not counting fires twice", {
+  dest <- withr::local_tempdir()
+  old <- sq(0, 0)
+  old$YEAR <- 1950L
+  old$SIZE_HA <- 7
+  recent <- sq(120, 0)
+  recent$YEAR <- 1990L
+  recent$SIZE_HA <- 9
+  terra::writeVector(rbind(old, recent), file.path(dest, "NFDB_poly_20210707.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+  fetch <- function(...) {
+    fetch_nfdb_polys(
+      make_sa_vect(),
+      dest = dest,
+      url = "https://example.invalid/NFDB_poly.zip",
+      pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+      pre1972_dest = pre,
+      ...
+    )
+  }
+
+  expect_error(
+    fetch(include_pre1972 = TRUE),
+    "NFDB_poly_20210707.shp: an NFDB release not split by year, which holds 1 dated fire\\(s\\) before 1972 here \\(1950 to 1950\\).*NFDB_poly_pre1972_20250630.shp"
+  )
+  ## without the pre-1972 partition the release is read whole, as before
+  expect_setequal(fetch()$YEAR, c(1950L, 1990L))
+  ## and with `fire_years` after 1971 nothing is counted twice, so both load
+  expect_setequal(fetch(include_pre1972 = TRUE, fire_years = 1980:2000)$YEAR, 1990L)
+})
+
+test_that("a dated record before 1972 in a split partition does not stop the pre-1972 partition", {
+  ## the check goes by file name: a split release's partitions name their years, so one stray record
+  ## does not stop the load (it is counted once, from its own partition)
+  dest <- withr::local_tempdir()
+  write_poly_partitions(dest)
+  a <- sq(0, 0)
+  a$YEAR <- 1985L
+  a$SIZE_HA <- 5
+  s <- sq(200, 200)
+  s$YEAR <- 1971L
+  s$SIZE_HA <- 4
+  terra::writeVector(rbind(a, s), file.path(dest, "NFDB_poly_1972to2020_20240101.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+
+  out <- fetch_nfdb_polys(
+    make_sa_vect(),
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_setequal(out$YEAR, c(1965L, 1971L, 1985L, 2022L))
+})
+
+test_that("undated records in the split release do not stop the pre-1972 partition", {
+  dest <- withr::local_tempdir()
+  write_poly_partitions(dest)
+  a <- sq(0, 0)
+  a$YEAR <- 1985L
+  a$SIZE_HA <- 5
+  u <- sq(200, 200)
+  u$YEAR <- -9999L
+  u$SIZE_HA <- 3
+  terra::writeVector(rbind(a, u), file.path(dest, "NFDB_poly_1972to2020_20240101.shp"), overwrite = TRUE)
+  pre <- file.path(dest, "NFDB_poly_pre1972")
+  dir.create(pre)
+  write_pre1972_partition(pre)
+
+  out <- fetch_nfdb_polys(
+    make_sa_vect(),
+    dest = dest,
+    url = "https://example.invalid/NFDB_poly.zip",
+    include_pre1972 = TRUE,
+    pre1972_url = "https://example.invalid/NFDB_poly_pre1972.zip",
+    pre1972_dest = pre
+  )
+  expect_setequal(out$YEAR, c(-9999L, 1965L, 1985L, 2022L))
+  ## the same records as one load of all three files, the way they were read before
+  whole <- .load_fire_vect(
+    sort(c(list.files(dest, "\\.shp$", full.names = TRUE), list.files(pre, "\\.shp$", full.names = TRUE))),
+    make_sa_vect(),
+    year_cols = c("YEAR", "FIRE_YEAR"),
+    size_cols = c("SIZE_HA", "POLY_HA", "HECTARES"),
+    size_required = FALSE
+  )
+  expect_identical(sort(out$YEAR), sort(whole$YEAR))
+  expect_identical(sort(out$SIZE_HA), sort(whole$SIZE_HA))
+  expect_setequal(names(out), names(whole))
+})
+
 test_that("a single-file NFDB release is read whole, pre-1972 records included", {
   ## A downstream consumer reads the 2021 release `NFDB_poly_20210707`: ONE shapefile
   ## spanning 1917-2020, with ~18k polygons before 1972. `include_pre1972` governs whether the
