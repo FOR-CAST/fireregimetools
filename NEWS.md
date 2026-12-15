@@ -1,3 +1,5 @@
+# fireregimetools (development version)
+
 # fireregimetools 0.1.3
 
 - `load_nfdb_polys()`, and so `fetch_nfdb_polys(include_pre1972 = TRUE)`, stops when the pre-1972 partition is loaded beside a release that is not split by year, such as `NFDB_poly_20210707`, which already holds the fires before 1972: each of them used to be counted twice. The error names the files and says how to fix it. Such a release is told by its file name, which has no year span (a split release's partitions are named `NFDB_poly_1972to2020_...`), so loading a split release with the pre-1972 partition is unchanged. `download_fire_records()` still returns both files.
