@@ -1004,7 +1004,7 @@ test_that("fetch_nfdb_polys() binds the pre-1972 partition when asked", {
 })
 
 test_that("a single-file NFDB release is read whole, pre-1972 records included", {
-  ## A downstream consumer (LandWeb) reads the 2021 release `NFDB_poly_20210707`: ONE shapefile
+  ## A downstream consumer reads the 2021 release `NFDB_poly_20210707`: ONE shapefile
   ## spanning 1917-2020, with ~18k polygons before 1972. `include_pre1972` governs whether the
   ## SEPARATE pre-1972 archive is fetched; it must never filter years out of whatever the main
   ## archive already contains, and the record's `exclude` matches file names, not records.
